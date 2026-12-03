@@ -11,6 +11,8 @@ Live demo (synthetic data only): https://clinicdesk-cloud.vercel.app
 - **Live sync**: every signed-in device pulls changes every few seconds and pushes edits right away (revision-based, last write wins by timestamp).
 - **Patient pages without a login**: `/#/book`, `/#/checkin`, `/#/queue` use public API routes that expose no phone numbers and shorten names. Check-in needs the booking reference plus the last digits of the phone used to book.
 - **Queue numbers come from the server**, one per doctor per day, under a database lock, so two phones can never get the same number.
+- **Patient files on the server**: photos, X-rays and lab PDFs go to a private Supabase Storage bucket (`cdp-files`) through the API, so another device opens them too. Files up to 4 MB; bigger ones stay on the device that added them.
+- **Screen lock**: the app locks itself after 15 minutes without input and asks for the password again (also a "Lock" button in the top bar). It is a habit for shared clinic computers, not a security guarantee.
 
 ## Run / deploy
 
@@ -30,7 +32,8 @@ Local API against a Supabase project: `node cloud/dev.mjs`.
 
 - Demo data only. Do not put real patient records in it yet: there are no backups, no audit of the host, and no review against Egyptian patient-data rules.
 - Free tiers: Supabase Free pauses a project after a week without activity. A real clinic needs the paid plan.
-- Attachments (X-ray images) are not synced between devices yet; they stay on the device that added them.
+- Attachments over 4 MB stay on the device that added them (the serverless function takes 4.5 MB per request). The free Supabase plan gives 1 GB of file storage.
+- The screen lock asks for the password again but does not end the session or re-check the role.
 - No WhatsApp bot. Messages open WhatsApp with the text ready for the receptionist to send.
 - Check-in uses the Cairo date. Conflicts are last-write-wins, not field-level merges.
 - The public sign-up route is closed on the live server.

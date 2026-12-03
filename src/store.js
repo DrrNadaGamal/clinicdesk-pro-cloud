@@ -104,13 +104,37 @@ export async function bulk(store, recs) {
 }
 export async function hardDelete(store, id) {
   await tx(store, 'readwrite', (o) => o.delete(id));
-  if (store === 'attachments') await tx('blobs', 'readwrite', (o) => o.delete(id));
+  if (store === 'attachments') { await tx('blobs', 'readwrite', (o) => o.delete(id)); deleteBlobOnServer(id); }
   state = { ...state, [store]: state[store].filter((x) => x.id !== id) }; emit(); bc && bc.postMessage('changed');
 }
 export const softDelete = (store, rec, label) => { log('moved to recycle bin', store, label); return save(store, { ...rec, deleted: Date.now() }); };
 export const restore = (store, rec, label) => { log('restored', store, label); const { deleted, ...r } = rec; return save(store, r); };
 export async function putBlob(id, blob) { await tx('blobs', 'readwrite', (o) => o.put({ id, blob })); }
 export async function getBlob(id) { const r = await tx('blobs', 'readonly', (o) => o.get(id)); return r?.blob; }
+export async function dropBlob(id) { await tx('blobs', 'readwrite', (o) => o.delete(id)); }
+
+// ---- patient files on the clinic server ----
+// The record (title, date, thumbnail) always syncs; the full file goes to the server too, so another device can open it.
+export const FILE_MAX = 4_000_000;
+export async function uploadBlob(id, blob) {
+  const cfg = readCloud(); if (!cfg || !cfg.token) return false;
+  const res = await fetch('/api/file?id=' + encodeURIComponent(id), {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + cfg.token, 'content-type': blob.type || 'application/octet-stream' },
+    body: blob,
+  });
+  return res.ok;
+}
+export async function downloadBlob(id) {
+  const cfg = readCloud(); if (!cfg || !cfg.token) return null;
+  const res = await fetch('/api/file?id=' + encodeURIComponent(id), { headers: { authorization: 'Bearer ' + cfg.token } });
+  if (!res.ok) return null;
+  const b = await res.blob(); await putBlob(id, b); return b;
+}
+export function deleteBlobOnServer(id) {
+  const cfg = readCloud(); if (!cfg || !cfg.token) return;
+  fetch('/api/file?id=' + encodeURIComponent(id), { method: 'DELETE', headers: { authorization: 'Bearer ' + cfg.token } }).catch(() => {});
+}
 
 export function log(action, entity, label) {
   const u = state.session;

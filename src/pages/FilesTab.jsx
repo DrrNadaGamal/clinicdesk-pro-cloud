@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useData, save, putBlob, getBlob, softDelete, can, log } from '../store.js';
+import { useData, save, putBlob, getBlob, downloadBlob, uploadBlob, FILE_MAX, softDelete, can, log } from '../store.js';
 import { useT } from '../i18n.jsx';
 import { Modal, Icon, Empty } from '../ui.jsx';
 import { today, uid } from '../util.js';
@@ -15,13 +15,23 @@ async function shrink(file, max = 1800) {
 }
 
 function Viewer({ att, onClose }) {
-  const { t } = useT(); const [url, setUrl] = useState(null);
+  const { t } = useT(); const [url, setUrl] = useState(null); const [fetching, setFetching] = useState(!!att.cloud);
   const [f, setF] = useState({ b: 100, c: 100, inv: false, z: 1 });
-  useEffect(() => { let u; getBlob(att.id).then((b) => { if (b) { u = URL.createObjectURL(b); setUrl(u); } }); return () => u && URL.revokeObjectURL(u); }, [att.id]);
+  useEffect(() => {
+    let u, gone = false;
+    (async () => {
+      let b = await getBlob(att.id);
+      if (!b && att.cloud) { setFetching(true); b = await downloadBlob(att.id).catch(() => null); }
+      if (gone) return;
+      setFetching(false);
+      if (b) { u = URL.createObjectURL(b); setUrl(u); }
+    })();
+    return () => { gone = true; u && URL.revokeObjectURL(u); };
+  }, [att.id, att.cloud]);
   const isPdf = att.mime === 'application/pdf';
   return (
     <Modal title={att.title} onClose={onClose} wide>
-      {!url ? <Empty>…</Empty> : isPdf ? <a className="btn primary" href={url} target="_blank" rel="noreferrer">{t('Open PDF')}</a> : (
+      {!url ? <Empty>{fetching ? t('Fetching the file from the clinic server…') : t('This file is not on this device.')}</Empty> : isPdf ? <a className="btn primary" href={url} target="_blank" rel="noreferrer">{t('Open PDF')}</a> : (
         <>
           <div className="viewer-tools">
             <label>{t('Brightness')}<input type="range" min="40" max="220" value={f.b} onChange={(e) => setF({ ...f, b: +e.target.value })} /></label>
@@ -49,7 +59,10 @@ export default function FilesTab({ patient }) {
         if (file.size > 25 * 1024 * 1024) { setErr(t('File is larger than 25 MB.')); continue; }
         const { blob, thumb } = await shrink(file); const id = uid('f');
         await putBlob(id, blob);
-        await save('attachments', { id, patientId: patient.id, kind, title: title || file.name.replace(/\.[^.]+$/, ''), date: today(), mime: blob.type || file.type, thumb, size: blob.size, by: d.session.name });
+        // Small enough for the clinic server: every device gets it. Bigger files stay on this device.
+        let cloud = false;
+        if (blob.size <= FILE_MAX) { try { cloud = await uploadBlob(id, blob); } catch { cloud = false; } }
+        await save('attachments', { id, patientId: patient.id, kind, title: title || file.name.replace(/\.[^.]+$/, ''), date: today(), mime: blob.type || file.type, thumb, size: blob.size, cloud, by: d.session.name });
         log('file uploaded', 'attachment', `${patient.name}: ${title || file.name}`);
       }
       setTitle('');
@@ -67,7 +80,7 @@ export default function FilesTab({ patient }) {
             <button className="btn primary" disabled={busy} onClick={() => ref.current.click()}><Icon name="upload" size={16} /> {busy ? t('Saving…') : t('Add photo or X-ray')}</button>
             <input ref={ref} type="file" accept="image/*,application/pdf" multiple hidden onChange={onFile} />
           </div>
-          <p className="tiny muted">{t('Images are resized and stored in this browser (offline). PDFs are kept as they are.')}</p>
+          <p className="tiny muted">{t('Images are resized, then saved on the clinic server so every device can open them. Files over 4 MB stay on the device they were added from.')}</p>
           {err && <p className="err">{err}</p>}
         </div>
       )}
@@ -76,7 +89,7 @@ export default function FilesTab({ patient }) {
           {list.map((a) => (
             <figure key={a.id} className="thumb" onClick={() => setView(a)}>
               {a.thumb ? <img src={a.thumb} alt={a.title} /> : <div className="pdf">PDF</div>}
-              <figcaption><b>{a.title}</b><small>{t(KIND[a.kind] || a.kind)} · {date(a.date)}</small></figcaption>
+              <figcaption><b>{a.title}</b><small>{t(KIND[a.kind] || a.kind)} · {date(a.date)}{a.cloud ? ' · ' + t('on the server') : ' · ' + t('this device')}</small></figcaption>
               {edit && <button className="del" title={t('Move to recycle bin')} onClick={(e) => { e.stopPropagation(); softDelete('attachments', a, `${patient.name}: ${a.title}`); }}><Icon name="trash" size={14} /></button>}
             </figure>
           ))}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, Link, useLocation } from 'react-router-dom';
 import { useData, can, signIn, signOut, setBranch, serverSignIn, serverCreateClinic } from './store.js';
+import { api, readCloud } from './sync.js';
 import { SERVER } from './mode.js';
 import { seed } from './seed.js';
 import { useT } from './i18n.jsx';
@@ -33,6 +34,51 @@ function useOnline() {
 export function LangSwitch() {
   const { lang, setLang } = useT();
   return <button className="chip" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} aria-label="Language"><Icon name="globe" size={15} /> {lang === 'ar' ? 'English' : 'العربية'}</button>;
+}
+
+// The screen locks itself after a stretch without input, so an unattended reception PC does not leave a patient file open.
+const LOCK_MINUTES = 15;
+function useIdleLock() {
+  const [locked, setLocked] = useState(false);
+  useEffect(() => {
+    if (!SERVER) return;
+    let t;
+    const arm = () => { clearTimeout(t); t = setTimeout(() => setLocked(true), LOCK_MINUTES * 60000); };
+    const events = ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'];
+    events.forEach((e) => window.addEventListener(e, arm, { passive: true }));
+    arm();
+    return () => { clearTimeout(t); events.forEach((e) => window.removeEventListener(e, arm)); };
+  }, []);
+  return [locked, setLocked];
+}
+
+function LockScreen({ onUnlock }) {
+  const d = useData(); const { t } = useT();
+  const [pw, setPw] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const u = d.session;
+  const go = async () => {
+    setErr(''); setBusy(true);
+    try {
+      const cfg = readCloud();
+      await api('', '/api/verify', { method: 'POST', token: cfg?.token, body: { password: pw } });
+      setPw(''); onUnlock();
+    } catch (e) { setErr(t(e.message === 'too_many_attempts' ? 'Too many attempts. Try again in a few minutes.' : 'Wrong password.')); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="login lockscreen">
+      <div className="login-card">
+        <div className="login-top"><div className="brand dark"><span className="mark"><Icon name="plus" /></span><span className="label">ClinicDesk Pro</span></div><LangSwitch /></div>
+        <h1>{t('Screen locked')}</h1>
+        <p className="muted">{t('Signed in as {name}. Enter your password to carry on.', { name: u ? u.name : '' })}</p>
+        <label className="field"><span>{t('Password')}</span><input type="password" value={pw} autoFocus dir="ltr" autoComplete="current-password" onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} /></label>
+        {err && <p className="err">{err}</p>}
+        <button className="btn primary block" disabled={busy || !pw} onClick={go}>{busy ? t('Working...') : t('Unlock')}</button>
+        <p className="tiny muted center"><a href="#/" onClick={(e) => { e.preventDefault(); signOut(); }}>{t('Sign out instead')}</a></p>
+        <p className="tiny muted">{t('The screen locks by itself after {n} minutes without typing or touching. It is a privacy habit for shared clinic computers, not a security guarantee.', { n: LOCK_MINUTES })}</p>
+      </div>
+    </div>
+  );
 }
 
 function ServerLogin() {
@@ -107,10 +153,12 @@ function Login() {
 export default function App() {
   const d = useData(); const { t, pick } = useT(); const online = useOnline(); const loc = useLocation();
   const [menu, setMenu] = useState(false);
+  const [locked, setLocked] = useIdleLock();
   useEffect(() => setMenu(false), [loc.pathname]);
   const pub = loc.pathname === '/book' || loc.pathname === '/queue' || loc.pathname === '/wa' || loc.pathname === '/portal' || loc.pathname === '/checkin';
   if (pub) return <Routes><Route path="/book" element={<Book />} /><Route path="/queue" element={<Queue />} /><Route path="/checkin" element={<CheckIn />} /><Route path="/wa" element={<WhatsAppBooking />} /><Route path="/portal" element={<Portal />} /></Routes>;
   if (!d.session) return <Login />;
+  if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
 
   const nav = [
     ['/', 'Dashboard', 'home', true],
@@ -157,6 +205,7 @@ export default function App() {
           <span className={`pill ${online ? 'on' : 'off'}`} title={t('Works offline: your data is stored in this browser')}><Icon name="wifi" size={14} /> {online ? t('Online') : t('Offline mode: all changes are saved on this device')}</span>
           <LangSwitch />
           <div className="whoami"><Avatar name={u.name} /><div><b>{pick(u, 'name')}</b><small>{pick(u, 'title')}</small></div></div>
+          {SERVER && <button className="chip" onClick={() => setLocked(true)} title={t('Lock the screen now')}><Icon name="shield" size={15} /> {t('Lock')}</button>}
           <button className="chip" onClick={signOut}><Icon name="out" size={15} /> {t('Sign out')}</button>
         </div>
         <Routes>

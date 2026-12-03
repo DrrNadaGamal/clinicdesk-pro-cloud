@@ -10,6 +10,8 @@ import Pediatrics from './Pediatrics.jsx';
 import FilesTab from './FilesTab.jsx';
 import InvoiceModal from './InvoiceModal.jsx';
 import { PrescriptionModal } from './Print.jsx';
+import { OrderModal, ResultModal } from './Lab.jsx';
+import { testById, flagOf } from '../labdata.js';
 import { ageOf, invoiceTotals, measurementSeries, today, uid, waLink } from '../util.js';
 import { TEMPLATES, templateById, templateForSpecialty, emptyExam, vitalsFor, cleanExam, examToMeasurements, examSummary } from '../exam.js';
 import { ageInMonths } from '../growth.js';
@@ -19,6 +21,10 @@ import { issueCode, revokeCode, codeState, PORTAL_DAYS } from '../portal.js';
 import Dictate from '../Dictate.jsx';
 import Packages from './Packages.jsx';
 import { appendText } from '../dictation.js';
+
+// What kind of visit this was. It is what makes the history readable a year later.
+const VISIT_TYPES = [['consult', 'Consultation'], ['followup', 'Follow-up'], ['procedure', 'Procedure'], ['emergency', 'Emergency']];
+const VISIT_LABEL = Object.fromEntries(VISIT_TYPES);
 
 const MEASURES = ['Blood pressure (systolic)', 'Blood pressure (diastolic)', 'Fasting blood sugar', 'Random blood sugar', 'Visual acuity (right)', 'Visual acuity (left)', 'Heart rate', 'Temperature', 'Oxygen saturation', 'ABI (right)', 'ABI (left)', 'Creatinine', 'eGFR'];
 
@@ -31,7 +37,7 @@ function VisitForm({ patient, visit, onClose }) {
   const specialtyOf = (id) => d.doctors.find((x) => x.id === id)?.specialty;
   const [v, setV] = useState(visit
     ? { measurements: [], ...visit, exam: visit.exam || emptyExam(templateForSpecialty(specialtyOf(visit.doctorId))) }
-    : { patientId: patient.id, doctorId: myDoc, date: today(), complaint: '', diagnosis: '', notes: '', advice: '', weight: '', height: '', rx: [], measurements: [], exam: emptyExam(templateForSpecialty(specialtyOf(myDoc))) });
+    : { patientId: patient.id, doctorId: myDoc, date: today(), type: 'consult', complaint: '', diagnosis: '', notes: '', advice: '', weight: '', height: '', rx: [], measurements: [], exam: emptyExam(templateForSpecialty(specialtyOf(myDoc))) });
   const [err, setErr] = useState('');
   const [icdQ, setIcdQ] = useState(''); const [override, setOverride] = useState(!!(visit && visit.override));
   const exam = v.exam || emptyExam();
@@ -62,6 +68,9 @@ function VisitForm({ patient, visit, onClose }) {
       <div className="form-grid">
         <Field label={t('Date')}><input type="date" value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
         <Field label={t('Doctor')}><select value={v.doctorId} onChange={(e) => setV({ ...v, doctorId: e.target.value })}>{d.doctors.map((x) => <option key={x.id} value={x.id}>{pick(x, 'name')}</option>)}</select></Field>
+        <Field label={t('Visit type')} span>
+          <div className="chips">{VISIT_TYPES.map(([k, l]) => <button key={k} type="button" className={`chip ${(v.type || 'consult') === k ? 'on' : ''}`} onClick={() => setV({ ...v, type: k })}>{t(l)}</button>)}</div>
+        </Field>
         <Field label={t('Complaint')} span><input value={v.complaint} onChange={(e) => setV({ ...v, complaint: e.target.value })} /></Field>
         <Field label={t('Diagnosis')} span><input value={v.diagnosis} onChange={(e) => setV({ ...v, diagnosis: e.target.value })} /></Field>
         <Field label={t('ICD-10 codes')} span>
@@ -215,13 +224,13 @@ function ExamChips({ exam }) {
 
 export default function PatientFile() {
   const { id } = useParams(); const nav = useNavigate();
-  const d = useData(); const { t, pick, date, money } = useT();
+  const d = useData(); const { t, pick, date, money, lang } = useT();
   const p = d.patients.find((x) => x.id === id);
   const clin = can('clinical.view'); const bill = can('billing.view');
   const [tab, setTab] = useState(clin ? 'overview' : bill ? 'billing' : 'overview');
   const [visitForm, setVisitForm] = useState(null); const [rx, setRx] = useState(null);
   const issueRx = async (vv) => { await save('visits', { ...vv, issued: { at: Date.now(), by: d.session?.name, rx: (vv.rx || []).map((r) => ({ ...r })), advice: vv.advice || '', diagnosis: vv.diagnosis || '', icd: vv.icd || [] } }); log('prescription copy kept', 'visit', vv.id); };
-  const [inv, setInv] = useState(null); const [editing, setEditing] = useState(false);
+  const [inv, setInv] = useState(null); const [editing, setEditing] = useState(false); const [lab, setLab] = useState(null);
   useEffect(() => { setTab(clin ? 'overview' : bill ? 'billing' : 'overview'); }, [id]); // eslint-disable-line
   if (!p || p.deleted) return <Empty>{t('Patient not found.')} <Link to="/patients">{t('Back to patients')}</Link></Empty>;
   const visits = d.visits.filter((v) => v.patientId === id && !v.deleted).sort((a, b) => b.date.localeCompare(a.date));
@@ -230,7 +239,8 @@ export default function PatientFile() {
   const doc = (x) => d.doctors.find((y) => y.id === x);
   const growth = visits.filter((v) => v.weight).sort((a, b) => a.date.localeCompare(b.date)).slice(-8);
   const isChild = ageOf(p.birth) < 18;
-  const tabs = [['overview', 'Overview'], clin && isChild && ['pediatrics', 'Pediatrics'], clin && ['trends', 'Trends'], clin && ['dental', 'Dental chart'], clin && ['vascular', 'Vascular & cath'], clin && ['files', 'Photos & X-rays'], bill && ['packages', 'Packages'], bill && ['billing', 'Billing']].filter(Boolean);
+  const labOrders = (d.labOrders || []).filter((o) => o.patientId === id && !o.deleted);
+  const tabs = [['overview', 'Overview'], clin && ['labs', 'Labs'], clin && isChild && ['pediatrics', 'Pediatrics'], clin && ['trends', 'Trends'], clin && ['dental', 'Dental chart'], clin && ['vascular', 'Vascular & cath'], clin && ['files', 'Photos & X-rays'], bill && ['packages', 'Packages'], bill && ['billing', 'Billing']].filter(Boolean);
   return (
     <>
       <div className="topbar">
@@ -252,7 +262,7 @@ export default function PatientFile() {
             {!clin ? <Empty>{t('Medical notes are hidden for your role.')}</Empty> : visits.length === 0 ? <Empty>{t('No visits recorded.')}</Empty> : (
               <ul className="timeline">{visits.map((v) => (
                 <li key={v.id}><div className="dot" /><div className="tl-body">
-                  <div className="tl-h"><b>{date(v.date)}</b><span className="muted">{doc(v.doctorId) && pick(doc(v.doctorId), 'name')}</span></div>
+                  <div className="tl-h"><b>{date(v.date)}</b><span className="muted">{doc(v.doctorId) && pick(doc(v.doctorId), 'name')}</span><span className="tag">{t(VISIT_LABEL[v.type] || VISIT_LABEL.consult)}</span></div>
                   <div><b>{v.diagnosis || '-'}</b> <span className="muted">· {v.complaint}</span>
                     {(v.icd || []).length > 0 && <small className="sub mono">{v.icd.join(' · ')}</small>}
                     {v.override && <small className="sub" style={{ color: 'var(--danger, #b42318)' }}>{t('interaction override recorded')}</small>}</div>
@@ -280,6 +290,28 @@ export default function PatientFile() {
           </div>
         </div>
       )}
+      {tab === 'labs' && clin && (() => {
+        const orders = [...labOrders].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+        const flagged = (o) => o.status === 'resulted' && o.tests.some((tid) => { const f = flagOf(testById(tid), o.results[tid], p); return f === 'low' || f === 'high'; });
+        return (
+          <section className="card">
+            <div className="card-h"><h2>{t('Lab results')} <span className="tag">{orders.length}</span></h2>
+              {can('clinical.edit') && <button className="btn sm primary" onClick={() => setLab({ order: null })}><Icon name="plus" size={14} /> {t('New lab order')}</button>}</div>
+            {orders.length === 0 ? <Empty>{t('No lab orders for this patient yet.')}</Empty> : (
+              <div className="scroll-x"><table className="tbl hover"><thead><tr><th>{t('Date')}</th><th>{t('Tests')}</th><th>{t('Status')}</th><th /></tr></thead>
+                <tbody>{orders.map((o) => (
+                  <tr key={o.id}>
+                    <td style={{ whiteSpace: 'nowrap' }}>{date(o.date)}</td>
+                    <td>{o.tests.map((tid) => (lang === 'ar' ? testById(tid).ar : testById(tid).en)).join('، ')}</td>
+                    <td><Badge status={o.status} label={t({ ordered: 'Ordered', collected: 'Sample collected', resulted: 'Resulted' }[o.status])} />{flagged(o) && <> <Badge status="high" label={t('Flagged')} /></>}</td>
+                    <td className="actions">{o.status === 'resulted' ? <button className="btn sm" onClick={() => setLab({ order: o, ro: true })}>{t('View')}</button> : can('clinical.edit') ? <button className="btn sm primary" onClick={() => setLab({ order: o, ro: false })}>{t('Enter results')}</button> : null}</td>
+                  </tr>))}
+                </tbody></table></div>
+            )}
+            <p className="tiny muted">{t('Results are typed in by staff and flagged against typical adult ranges. A doctor interprets every result.')}</p>
+          </section>
+        );
+      })()}
       {tab === 'trends' && clin && (() => {
         const series = measurementSeries(visits);
         if (series.length === 0) return <section className="card"><Empty>{t('Not enough data yet: record the same measurement in at least two visits.')}</Empty></section>;
@@ -307,6 +339,7 @@ export default function PatientFile() {
       {rx && <PrescriptionModal visit={d.visits.find((x) => x.id === rx.id) || rx} patient={p} doctor={doc(rx.doctorId)} clinic={d.settings.clinic} onClose={() => setRx(null)} onIssue={can('clinical.edit') ? (vv) => issueRx(vv) : undefined} />}
       {inv && <InvoiceModal invoiceId={inv === 'new' ? null : inv} patientId={p.id} onClose={() => setInv(null)} />}
       {editing && <PatientForm patient={p} onClose={() => setEditing(false)} />}
+      {lab && (lab.order ? <ResultModal order={lab.order} readOnly={lab.ro} onClose={() => setLab(null)} /> : <OrderModal patientId={p.id} onClose={() => setLab(null)} />)}
     </>
   );
 }

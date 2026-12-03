@@ -10,9 +10,9 @@ import { ReceiptPrint } from './Print.jsx';
 
 const FLAG_LABEL = { normal: 'Normal', low: 'Low', high: 'High', nochild: 'No auto-flag (child)' };
 
-function OrderModal({ onClose, onBilled }) {
+export function OrderModal({ onClose, onBilled, patientId }) {
   const d = useData(); const { t, lang, pick, money } = useT();
-  const [q, setQ] = useState(''); const [pid, setPid] = useState(''); const [doctorId, setDoctorId] = useState(d.doctors[0].id); const [tests, setTests] = useState([]); const [note, setNote] = useState(''); const [err, setErr] = useState('');
+  const [q, setQ] = useState(''); const [pid, setPid] = useState(patientId || ''); const [doctorId, setDoctorId] = useState(d.doctors[0].id); const [tests, setTests] = useState([]); const [note, setNote] = useState(''); const [err, setErr] = useState('');
   const [mode, setMode] = useState('bill'); const [method, setMethod] = useState('cash'); const [received, setReceived] = useState('');
   const billing = can('billing.edit');
   const matches = q.length > 1 ? d.patients.filter((p) => !p.deleted && (p.name.toLowerCase().includes(q.toLowerCase()) || p.fileNo.toLowerCase().includes(q.toLowerCase()))).slice(0, 5) : [];
@@ -38,7 +38,7 @@ function OrderModal({ onClose, onBilled }) {
   };
   return (
     <Modal title={t('New lab order')} onClose={onClose} foot={<><button className="btn" onClick={onClose}>{t('Cancel')}</button><button className="btn primary" onClick={submit}>{t('Create order')}</button></>}>
-      {chosen ? <div className="summary"><b>{chosen.name}</b> · {chosen.fileNo} <button className="btn sm" onClick={() => { setPid(''); setQ(''); }}>{t('Change')}</button></div> : (
+      {chosen ? <div className="summary"><b>{chosen.name}</b> · {chosen.fileNo} {!patientId && <button className="btn sm" onClick={() => { setPid(''); setQ(''); }}>{t('Change')}</button>}</div> : (
         <><input className="search" placeholder={t('Search patient by name or file number')} value={q} onChange={(e) => setQ(e.target.value)} />
           {matches.length > 0 && <ul className="pick-list">{matches.map((p) => <li key={p.id} onClick={() => setPid(p.id)}><b>{p.name}</b> <span className="muted">{p.fileNo}</span></li>)}</ul>}</>
       )}
@@ -78,7 +78,7 @@ function OrderModal({ onClose, onBilled }) {
   );
 }
 
-function ResultModal({ order, onClose, readOnly }) {
+export function ResultModal({ order, onClose, readOnly }) {
   const d = useData(); const { t, lang, pick, date } = useT();
   const p = d.patients.find((x) => x.id === order.patientId); const [vals, setVals] = useState({ ...order.results });
   const doctor = d.doctors.find((x) => x.id === order.doctorId);

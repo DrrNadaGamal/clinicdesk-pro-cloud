@@ -285,3 +285,7 @@ html[dir=rtl] .wa-bub.bot{border-bottom-left-radius:12px;border-bottom-right-rad
 /* check-in cards read as one centred block, like the booking confirmation */
 .public .card.done p{text-align:center}
 .public .card.done .qnum-label{text-align:center}
+
+/* Idle lock: the same card as the sign-in screen, over a dimmed clinic app. */
+.lockscreen { backdrop-filter: blur(3px); }
+.lockscreen .login-card { border-top: 3px solid var(--accent, #0e7c7b); }

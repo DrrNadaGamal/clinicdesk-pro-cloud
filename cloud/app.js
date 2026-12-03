@@ -1,6 +1,7 @@
 // ClinicDesk Pro cloud API on Supabase Postgres. Same routes as server/ (accounts + /api/sync) plus public routes
 // for the patient pages: snapshot, online booking, booking lookup and self check-in.
 import { hashPassword, checkPassword, newToken, SESSION_DAYS } from './auth.js';
+import { MAX_FILE } from './storage.js';
 import { PERMS, can, canWriteStore } from './perms.js';
 import { checkInState } from '../src/util.js';
 
@@ -16,7 +17,7 @@ const addDaysIso = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUT
 const shortName = (n) => { const w = String(n || '').split(' ').filter(Boolean); return w.length > 1 ? `${w[0]} ${w[1][0]}.` : (w[0] || ''); };
 const DOC_PUBLIC = ['id', 'name', 'nameAr', 'specialty', 'specialtyAr', 'color', 'room', 'start', 'end', 'slot', 'days', 'off', 'bookingMode', 'maxPerDay', 'fee', 'photo', 'services', 'updatedAt'];
 
-export function createApp(db, { allowOrigin = '*', allowSignup = false, publicClinic = '' } = {}) {
+export function createApp(db, { allowOrigin = '*', allowSignup = false, publicClinic = '', storage = null } = {}) {
   const attempts = new Map();
   const throttled = (ip) => { const a = attempts.get(ip); return !!a && Date.now() <= a.reset && a.count >= 20; };
   const noteAttempt = (ip) => { const a = attempts.get(ip); if (!a || Date.now() > a.reset) attempts.set(ip, { count: 1, reset: Date.now() + 600000 }); else a.count += 1; };
@@ -36,6 +37,18 @@ export function createApp(db, { allowOrigin = '*', allowSignup = false, publicCl
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > 4_000_000) throw new Error('too large'); chunks.push(c); }
     try { return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; } catch { throw new Error('bad json'); }
+  };
+
+  // Patient files are uploaded as raw bytes, not JSON, so they need their own reader.
+  const readRaw = async (req) => {
+    if (req.body !== undefined && req.body !== null) {
+      if (Buffer.isBuffer(req.body)) return req.body;
+      if (typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
+      throw new Error('bad body');
+    }
+    const chunks = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > MAX_FILE) throw new Error('too large'); chunks.push(c); }
+    return Buffer.concat(chunks);
   };
 
   const userFor = async (req) => {
@@ -174,6 +187,53 @@ export function createApp(db, { allowOrigin = '*', allowSignup = false, publicCl
         const head = Number((await db.select('cdp_clinics', { select: 'rev', id: 'eq.' + u.clinic_id }))[0].rev);
         return send(res, 200, { rev, head, total: rows.length, more: rows.length === MAX_PULL, rejected,
           changes: rows.map((r) => ({ store: r.store, id: r.rec_id, data: r.data, updatedAt: Number(r.updated_at), rev: Number(r.rev), deleted: !!r.deleted })) });
+      }
+
+      // ----- patient files (photos, X-rays, lab PDFs) -----
+      // The bytes live in a private storage bucket; a signed-in staff member's token is the only way in.
+      if (path === '/api/file') {
+        if (!storage) return send(res, 501, { error: 'storage_off' });
+        const u = await userFor(req); if (!u) return send(res, 401, { error: 'unauthorized' });
+        const id = clean(url.searchParams.get('id'), 80).replace(/[^A-Za-z0-9_-]/g, '');
+        if (!id) return send(res, 400, { error: 'id_required' });
+        const objPath = u.clinic_id + '/' + id;
+        if (req.method === 'POST') {
+          if (!canWriteStore(u.role, 'attachments')) return send(res, 403, { error: 'forbidden', need: 'clinical.edit' });
+          const bytes = await readRaw(req);
+          if (!bytes.length) return send(res, 400, { error: 'empty' });
+          if (bytes.length > MAX_FILE) return send(res, 413, { error: 'too_large' });
+          const mime = String(req.headers['content-type'] || 'application/octet-stream').slice(0, 100);
+          await storage.put(objPath, bytes, mime);
+          return send(res, 200, { ok: true, id, size: bytes.length, mime });
+        }
+        if (req.method === 'GET') {
+          if (!canWriteStore(u.role, 'attachments') && !can(u.role, 'clinical.view')) return send(res, 403, { error: 'forbidden' });
+          const o = await storage.get(objPath);
+          if (!o) return send(res, 404, { error: 'not_found' });
+          res.statusCode = 200;
+          res.setHeader('content-type', o.mime);
+          res.setHeader('cache-control', 'no-store');
+          res.setHeader('access-control-allow-origin', allowOrigin);
+          res.end(o.bytes);
+          return;
+        }
+        if (req.method === 'DELETE') {
+          if (!canWriteStore(u.role, 'attachments')) return send(res, 403, { error: 'forbidden' });
+          await storage.remove(objPath);
+          return send(res, 200, { ok: true });
+        }
+        return send(res, 405, { error: 'method' });
+      }
+      // Re-entering the password to unlock an idle screen. Checks the password only; it does not create a session.
+      if (path === '/api/verify' && req.method === 'POST') {
+        const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
+        if (throttled(ip)) return send(res, 429, { error: 'too_many_attempts' });
+        const u = await userFor(req); if (!u) return send(res, 401, { error: 'unauthorized' });
+        const b = await readBody(req);
+        const row = (await db.select('cdp_users', { select: 'salt,hash', id: 'eq.' + u.id }))[0];
+        if (!row || !checkPassword(String(b.password || ''), row.salt, row.hash)) { noteAttempt(ip); return send(res, 401, { error: 'bad_credentials' }); }
+        attempts.delete(ip);
+        return send(res, 200, { ok: true });
       }
 
       // ----- public routes: no login, no private data -----
