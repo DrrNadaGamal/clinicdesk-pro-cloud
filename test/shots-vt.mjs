@@ -1,0 +1,12 @@
+import puppeteer from 'puppeteer-core';
+const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: 'new' });
+const p = await br.newPage(); await p.setViewport({ width: 1366, height: 900 });
+const errs = []; p.on('pageerror', (e) => errs.push('PAGEERR ' + e.message)); p.on('console', (m) => m.type() === 'error' && errs.push('CONSOLE ' + m.text()));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+await p.goto('http://localhost:4173/#/', { waitUntil: 'networkidle0' }); await sleep(3000);
+await p.evaluate(() => { const e = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Nada Gamal')); e && e.click(); }); await sleep(600);
+await p.evaluate(() => { location.hash = '/patients/p6'; }); await sleep(500);
+await p.evaluate(() => { const e = [...document.querySelectorAll('.tabs button')].find((x) => x.textContent.trim() === 'Trends'); e && e.click(); }); await sleep(500);
+await p.screenshot({ path: '/tmp/vasc-trends-en.png' });
+console.log('ERRORS', JSON.stringify(errs));
+await br.close();

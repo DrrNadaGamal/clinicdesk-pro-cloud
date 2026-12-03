@@ -1,0 +1,6 @@
+node_modules
+docs
+test
+server
+.cdc-secrets
+cloud/dev.mjs

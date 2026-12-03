@@ -1,0 +1,15 @@
+import puppeteer from 'puppeteer-core';
+const B = 'http://localhost:4173', OUT = '/downloads';
+const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: 'new' });
+const p = await br.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const go = async (h) => { await p.evaluate((x) => { location.hash = x; }, h); await sleep(700); };
+await p.setViewport({ width: 393, height: 852, isMobile: true, deviceScaleFactor: 2 });
+await p.goto(B + '/#/', { waitUntil: 'networkidle0' }); await sleep(3500);
+await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Nada Gamal'))?.click()); await sleep(700);
+await go('/lab'); await p.evaluate(() => window.scrollTo(0, 420)); await sleep(300); await p.screenshot({ path: `${OUT}/v27m-lab.png` });
+await go('/pharmacy'); await p.evaluate(() => window.scrollTo(0, 900)); await sleep(300); await p.screenshot({ path: `${OUT}/v27m-pharmacy.png` });
+await p.evaluate(() => localStorage.setItem('cdp-lang', 'ar')); await p.reload({ waitUntil: 'networkidle0' }); await sleep(2500);
+await go('/pharmacy'); await p.evaluate(() => window.scrollTo(0, 900)); await sleep(300); await p.screenshot({ path: `${OUT}/v27m-pharmacy-ar.png` });
+await go('/lab'); await p.evaluate(() => window.scrollTo(0, 420)); await sleep(300); await p.screenshot({ path: `${OUT}/v27m-lab-ar.png` });
+const ov = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2); console.log('H-OVERFLOW', ov, 'ERRS', JSON.stringify(errs)); await br.close();

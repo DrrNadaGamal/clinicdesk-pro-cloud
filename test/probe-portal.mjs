@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: 'new' });
+const p = await br.newPage(); await p.setViewport({ width: 393, height: 850 });
+await p.goto('http://localhost:4173/#/portal', { waitUntil: 'domcontentloaded' }); await sleep(3000);
+console.log('BUTTONS:', await p.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.textContent.trim())));
+const ok = await p.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('العربية')); if (!b) return false; b.click(); return true; });
+await sleep(1500);
+console.log('CLICKED:', ok, 'DIR:', await p.evaluate(() => document.documentElement.dir));
+console.log('TEXT:', await p.evaluate(() => document.body.innerText.slice(0, 120)));
+await br.close();

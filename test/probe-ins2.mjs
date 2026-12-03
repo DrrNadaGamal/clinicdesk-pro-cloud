@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: 'new' });
+const p = await br.newPage(); await p.setViewport({ width: 1366, height: 900 });
+p.on('pageerror', (e) => console.log('PAGEERR', e.message));
+p.on('console', (m) => console.log('CONSOLE', m.type(), m.text().slice(0, 300)));
+await p.goto('http://localhost:4173/#/', { waitUntil: 'domcontentloaded' }); await sleep(3000);
+await p.evaluate(() => { [...document.querySelectorAll('button,a')].find((x) => x.textContent.includes('Nada Gamal'))?.click(); }); await sleep(1500);
+await p.evaluate(() => { location.hash = '/settings'; }); await sleep(2500);
+console.log('H1:', await p.evaluate(() => document.querySelector('h1')?.innerText || 'none'));
+await br.close();

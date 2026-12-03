@@ -1,0 +1,25 @@
+{
+  "cleanUrls": true,
+  "build": {
+    "env": {
+      "VITE_CDP_SERVER": "1"
+    }
+  },
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api"
+    }
+  ]
+}

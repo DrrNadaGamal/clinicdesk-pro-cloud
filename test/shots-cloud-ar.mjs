@@ -1,0 +1,18 @@
+import puppeteer from 'puppeteer-core';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: 'new' });
+const ctx = await br.createBrowserContext(); const p = await ctx.newPage(); const errs = [];
+p.on('pageerror', (e) => errs.push('PAGEERR ' + e.message));
+await p.setViewport({ width: 1366, height: 900 });
+await p.goto('http://localhost:4173/#/', { waitUntil: 'domcontentloaded' }); await sleep(3500);
+await p.evaluate(() => { const e = [...document.querySelectorAll('button,a')].find((x) => x.textContent.includes('Nada Gamal')); if (e) e.click(); }); await sleep(1500);
+await p.evaluate(() => { location.hash = '/cloud'; }); await sleep(1200);
+const sw = await p.evaluate(() => { const e = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('العربية')); if (e) { e.click(); return true; } return false; });
+await sleep(1200);
+console.log('lang switched:', sw, 'dir:', await p.evaluate(() => document.documentElement.dir));
+await p.evaluate(() => { const e = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('حساب عيادة جديد')); if (e) e.click(); }); await sleep(800);
+await p.screenshot({ path: '/downloads/sync-1366-ar.png' });
+await p.setViewport({ width: 393, height: 852 }); await sleep(800);
+await p.screenshot({ path: '/downloads/sync-393-ar.png', fullPage: true });
+console.log('ERRORS:', errs.join(' ;; ') || 'none');
+await br.close();

@@ -1,0 +1,14 @@
+import puppeteer from 'puppeteer-core';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: 'new' });
+const p = await br.newPage(); await p.setViewport({ width: 1366, height: 900 });
+const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+await p.goto('https://clinicdesk-pro.vercel.app/#/', { waitUntil: 'domcontentloaded' }); await sleep(3500);
+await p.evaluate(() => { [...document.querySelectorAll('button')].find((x) => /Nada Gamal/.test(x.textContent))?.click(); }); await sleep(2000);
+await p.evaluate(() => { location.hash = '/patients'; }); await sleep(1500);
+await p.evaluate(() => { document.querySelector('.tbl tbody tr')?.click(); }); await sleep(1800);
+await p.evaluate(() => { [...document.querySelectorAll('button')].find((x) => /New visit/.test(x.textContent))?.click(); }); await sleep(1800);
+console.log('LIVE DICTATE:', await p.evaluate(() => [...document.querySelectorAll('.dictate button')].map((b) => b.textContent.trim())));
+await p.screenshot({ path: '/downloads/live-dictate-1366-en.png' });
+console.log('ERRORS:', errs.slice(0, 3));
+await br.close();

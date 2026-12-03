@@ -1,0 +1,14 @@
+import puppeteer from 'puppeteer-core';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], headless: 'new' });
+const p = await br.newPage(); await p.setViewport({ width: 1366, height: 900 });
+await p.goto('http://localhost:4173/#/', { waitUntil: 'domcontentloaded' }); await sleep(3500);
+console.log('LOGIN SCREEN:', await p.evaluate(() => document.body.innerText.slice(0, 200)));
+await p.evaluate(() => { const e = [...document.querySelectorAll('button,a')].find((x) => x.textContent.includes('Nada Gamal')); if (e) e.click(); });
+await sleep(2000);
+console.log('AFTER LOGIN:', await p.evaluate(() => document.querySelector('h1')?.innerText));
+await p.evaluate(() => { location.hash = '/settings'; }); await sleep(2000);
+console.log('SETTINGS H1:', await p.evaluate(() => document.querySelector('h1')?.innerText));
+console.log('CARDS:', await p.evaluate(() => [...document.querySelectorAll('section.card h2')].map((x) => x.textContent)));
+console.log('BODY:', await p.evaluate(() => document.body.innerText.slice(0, 300)));
+await br.close();

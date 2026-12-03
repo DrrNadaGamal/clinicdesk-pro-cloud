@@ -1,0 +1,12 @@
+{
+  "name": "clinicdesk-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ClinicDesk Pro sync server: accounts, roles and record sync. No dependencies; Node 22+ (node:sqlite).",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --no-warnings src/index.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  }
+}

@@ -1,0 +1,126 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useData, save, log } from '../store.js';
+import { useT } from '../i18n.jsx';
+import { LangSwitch } from '../App.jsx';
+import { Icon, Badge, Empty, Avatar } from '../ui.jsx';
+import { today, ageOf } from '../util.js';
+import { patientByPhone, codeMatches, portalData, canCancel, cancelReason } from '../portal.js';
+
+const STATUS = { pending: 'Waiting for the clinic to confirm', scheduled: 'Confirmed', checked_in: 'Checked in', in_progress: 'With the doctor', completed: 'Completed', cancelled: 'Cancelled', declined: 'Could not be confirmed', no_show: 'Missed' };
+const FLAG = { normal: 'Normal', low: 'Low', high: 'High', nochild: '' };
+// Messages are stored as keys, never as already-translated text, so switching language re-renders them correctly.
+const ERR = { no_patient: 'No patient with this phone number. Ask the clinic for a code.', bad_code: 'That code is wrong or has expired. Ask the clinic for a new one.' };
+const NOTE = { cancelled: 'Cancelled. The clinic sees it straight away.', too_late: 'This appointment is too close to cancel here. Call the clinic.', not_cancellable: 'This appointment cannot be cancelled here.' };
+
+export default function Portal() {
+  const d = useData(); const { t, lang, pick, date, money } = useT();
+  const [sess, setSess] = useState(() => { try { return JSON.parse(sessionStorage.getItem('cdp-portal') || 'null'); } catch { return null; } });
+  const [phone, setPhone] = useState(''); const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [tab, setTab] = useState('appointments'); const [note, setNote] = useState('');
+  const clinic = d.settings.clinic;
+  const hours = Number(d.settings.portalCancelHours || 24);
+  const view = sess ? portalData(d, sess.patientId) : null;
+
+  const signIn = async () => {
+    setErr('');
+    const p = patientByPhone(d.patients, phone);
+    if (!p) return setErr('no_patient');
+    if (!codeMatches(p, code)) return setErr('bad_code');
+    sessionStorage.setItem('cdp-portal', JSON.stringify({ patientId: p.id }));
+    setSess({ patientId: p.id });
+    await log('portal sign-in', 'portal', p.name);
+  };
+  const out = () => { sessionStorage.removeItem('cdp-portal'); setSess(null); setPhone(''); setCode(''); };
+
+  const cancel = async (a) => {
+    const why = cancelReason(a, Date.now(), hours);
+    if (why) return setNote(why === 'too_late' ? 'too_late' : 'not_cancellable');
+    await save('appointments', { ...a, status: 'cancelled', cancelledBy: 'patient', cancelledAt: Date.now() }, { pub: true });
+    await log('appointment cancelled by patient', 'appointment', `${view.patient.name} ${a.date} ${a.time}`);
+    setNote('cancelled');
+  };
+
+  const shell = (body) => (
+    <div className="public">
+      <header className="pub-head"><div className="brand dark"><span className="mark"><Icon name="plus" /></span><div><b>{lang === 'ar' ? clinic.nameAr : clinic.name}</b><small>{t('My records')}</small></div></div><LangSwitch /></header>
+      <main className="pub-main">{body}</main>
+    </div>
+  );
+
+  if (!sess) return shell(
+    <section className="card" style={{ maxWidth: 460, margin: '0 auto' }}>
+      <div className="card-h"><h2><Icon name="users" size={17} /> {t('Patient portal')}</h2></div>
+      <p className="muted">{t('Enter the phone number the clinic has for you, and the code they gave you.')}</p>
+      <label className="vital"><span>{t('Phone')}</span><input value={phone} onChange={(e) => setPhone(e.target.value)} dir="ltr" placeholder="+20 10 0000 1007" /></label>
+      <label className="vital" style={{ marginTop: 10 }}><span>{t('Code from the clinic')}</span><input value={code} onChange={(e) => setCode(e.target.value)} dir="ltr" inputMode="numeric" placeholder="123456" /></label>
+      {err && <p className="err">{t(ERR[err] || err)}</p>}
+      <button className="btn primary block" style={{ marginTop: 12 }} disabled={!phone || !code} onClick={signIn}>{t('Open my records')}</button>
+      <p className="tiny muted">{t('The clinic gives you a six-digit code that expires after a few days. This is a simple code check, not a verified identity provider, so never share the code.')}</p>
+      <p className="tiny muted"><Link to="/book">{t('Book an appointment')}</Link></p>
+    </section>
+  );
+
+  if (!view) return shell(<section className="card"><p className="muted">{t('This record is no longer available. Ask the clinic.')}</p><button className="btn" onClick={out}>{t('Back')}</button></section>);
+
+  const p = view.patient;
+  const upcoming = view.appointments.filter((a) => ['pending', 'scheduled'].includes(a.status) && a.date >= today());
+  const past = view.appointments.filter((a) => !upcoming.includes(a));
+
+  return shell(<>
+    <section className="card">
+      <div className="row-gap" style={{ justifyContent: 'space-between' }}>
+        <div className="row-gap"><Avatar name={p.name} /><div><b>{p.name}</b><small className="sub">{t('File no.')} {p.fileNo} · {ageOf(p.birth)} {t('years')}</small></div></div>
+        <button className="btn sm" onClick={out}>{t('Sign out')}</button>
+      </div>
+      {view.allergies && <p className="warnbox" style={{ marginTop: 10 }}>{t('Allergy')}: {view.allergies}</p>}
+      <div className="chips" style={{ marginTop: 10 }}>
+        {[['appointments', t('Appointments')], ['prescriptions', t('Prescriptions')], ['results', t('Lab results')], ['bills', t('Bills')]].map(([k, label]) => (
+          <button key={k} className={`chip ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setNote(''); }}>{label}</button>))}
+      </div>
+      {note && <p className="ok-s">{t(NOTE[note] || note)}</p>}
+    </section>
+
+    {tab === 'appointments' && <section className="card">
+      <div className="card-h"><h2>{t('Upcoming')}</h2><Link className="btn sm" to="/book">{t('Request another')}</Link></div>
+      {upcoming.length === 0 ? <Empty>{t('No upcoming appointments.')}</Empty> : <table className="tbl"><tbody>{upcoming.map((a) => (
+        <tr key={a.id}><td>{date(a.date)}<small className="sub">{a.time}</small></td><td>{pick(d.doctors.find((x) => x.id === a.doctorId) || {}, 'name')}</td>
+          <td><Badge status={a.status} /><small className="sub">{t(STATUS[a.status] || a.status)}</small></td>
+          <td className="actions">{canCancel(a, Date.now(), hours) ? <button className="btn sm danger-o" onClick={() => cancel(a)}>{t('Cancel')}</button> : <small className="muted">{t('Too close to cancel here')}</small>}</td></tr>))}</tbody></table>}
+      <p className="tiny muted">{t('You can cancel here up to {h} hours before the appointment. Closer than that, call the clinic.', { h: hours })}</p>
+      <div className="card-h" style={{ marginTop: 14 }}><h2>{t('Earlier')}</h2></div>
+      {past.length === 0 ? <Empty>{t('Nothing earlier.')}</Empty> : <ul className="hist">{past.slice(0, 10).map((a) => <li key={a.id}>{date(a.date)} · {a.time} · {pick(d.doctors.find((x) => x.id === a.doctorId) || {}, 'name')} <small>{t(STATUS[a.status] || a.status)}</small></li>)}</ul>}
+    </section>}
+
+    {tab === 'prescriptions' && <section className="card">
+      <div className="card-h"><h2>{t('Prescriptions')}</h2></div>
+      {view.visits.length === 0 ? <Empty>{t('No visits yet.')}</Empty> : view.visits.slice(0, 12).map((v) => (
+        <div key={v.id} className="portal-visit">
+          <div className="row-gap" style={{ justifyContent: 'space-between' }}><b>{date(v.date)}</b><small className="muted">{pick(d.doctors.find((x) => x.id === v.doctorId) || {}, 'name')}</small></div>
+          {(v.diagnosis || v.complaint) && <p className="small">{v.diagnosis || v.complaint}{(v.icd || []).length > 0 && <span className="mono muted"> · {v.icd.join(' · ')}</span>}</p>}
+          {v.rx.length > 0 && <ul className="hist">{v.rx.map((r, i) => <li key={i}><b dir="ltr">{r.name}</b> {r.dose} {r.freq} {r.days ? `· ${r.days} ${t('days')}` : ''}</li>)}</ul>}
+          {v.advice && <p className="tiny muted">{v.advice}</p>}
+        </div>))}
+      <p className="tiny muted">{t('These are the notes the clinic recorded for you. If something looks wrong, tell the clinic; do not change any medicine on your own.')}</p>
+    </section>}
+
+    {tab === 'results' && <section className="card">
+      <div className="card-h"><h2>{t('Lab results')}</h2></div>
+      {view.labs.length === 0 ? <Empty>{t('No lab orders yet.')}</Empty> : view.labs.slice(0, 10).map((o) => (
+        <div key={o.id} className="portal-visit">
+          <div className="row-gap" style={{ justifyContent: 'space-between' }}><b>{date(o.date)}</b><small className="muted">{o.status === 'resulted' ? t('Resulted') : t('In progress')}</small></div>
+          <table className="tbl"><tbody>{o.tests.map((x) => (
+            <tr key={x.id}><td>{lang === 'ar' && x.nameAr ? x.nameAr : x.name}</td><td className="mono" dir="ltr">{x.value === null ? '-' : `${x.value} ${x.unit}`}</td><td>{x.flag && FLAG[x.flag] ? <span className={x.flag === 'normal' ? 'ok-s' : 'err'}>{t(FLAG[x.flag])}</span> : null}</td></tr>))}</tbody></table>
+        </div>))}
+      <p className="tiny muted">{t('Reference ranges differ by lab and by age. Ask your doctor what a result means for you.')}</p>
+    </section>}
+
+    {tab === 'bills' && <section className="card">
+      <div className="card-h"><h2>{t('Bills')}</h2><span className="tag">{t('To pay')}: {money(view.balance)}</span></div>
+      {view.invoices.length === 0 ? <Empty>{t('No invoices yet.')}</Empty> : <table className="tbl"><tbody>{view.invoices.slice(0, 15).map((i) => (
+        <tr key={i.id}><td>{date(i.date)}</td><td className="mono" dir="ltr">{money(i.total)}</td><td className="mono" dir="ltr">{money(i.paid)}</td><td className="mono" dir="ltr"><b>{money(i.due)}</b></td></tr>))}</tbody></table>}
+      <p className="tiny muted">{t('Payments are recorded at the clinic. Nothing is paid inside this page.')}</p>
+    </section>}
+
+    <p className="tiny muted" style={{ textAlign: 'start' }}>{t('This portal shows the records this clinic keeps for you. It checks a short code, nothing more: it is not a national identity check and it does not encrypt anything by itself.')}</p>
+  </>);
+}
