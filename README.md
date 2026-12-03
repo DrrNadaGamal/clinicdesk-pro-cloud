@@ -12,6 +12,7 @@ Live demo (synthetic data only): https://clinicdesk-cloud.vercel.app
 - **Patient pages without a login**: `/#/book`, `/#/checkin`, `/#/queue` use public API routes that expose no phone numbers and shorten names. Check-in needs the booking reference plus the last digits of the phone used to book.
 - **Queue numbers come from the server**, one per doctor per day, under a database lock, so two phones can never get the same number.
 - **Patient files on the server**: photos, X-rays and lab PDFs go to a private Supabase Storage bucket (`cdp-files`) through the API, so another device opens them too. Files up to 4 MB; bigger ones stay on the device that added them.
+- **Patient portal on the server**: a patient signs in on their own phone with their phone number, the code the clinic gave them and their date of birth. The check runs on the server, not in the browser, and returns only that patient's records with a 30-minute token. Five wrong tries lock the code for 15 minutes and the clinic has to issue a new one. It is not national-ID verification and the screen says so.
 - **Screen lock**: the app locks itself after 15 minutes without input and asks for the password again (also a "Lock" button in the top bar). It is a habit for shared clinic computers, not a security guarantee.
 
 ## Run / deploy

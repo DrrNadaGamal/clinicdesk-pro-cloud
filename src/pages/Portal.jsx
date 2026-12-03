@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useData, save, log } from '../store.js';
 import { useT } from '../i18n.jsx';
@@ -6,33 +6,63 @@ import { LangSwitch } from '../App.jsx';
 import { Icon, Badge, Empty, Avatar } from '../ui.jsx';
 import { today, ageOf } from '../util.js';
 import { patientByPhone, codeMatches, portalData, canCancel, cancelReason } from '../portal.js';
+import { SERVER } from '../mode.js';
+import { usePublicData, pubPortal, pubPortalCancel } from '../server.jsx';
 
 const STATUS = { pending: 'Waiting for the clinic to confirm', scheduled: 'Confirmed', checked_in: 'Checked in', in_progress: 'With the doctor', completed: 'Completed', cancelled: 'Cancelled', declined: 'Could not be confirmed', no_show: 'Missed' };
 const FLAG = { normal: 'Normal', low: 'Low', high: 'High', nochild: '' };
 // Messages are stored as keys, never as already-translated text, so switching language re-renders them correctly.
-const ERR = { no_patient: 'No patient with this phone number. Ask the clinic for a code.', bad_code: 'That code is wrong or has expired. Ask the clinic for a new one.' };
+const ERR = { no_patient: 'No patient with this phone number. Ask the clinic for a code.', bad_code: 'That code, or the date of birth, does not match. Ask the clinic for a new code.', locked: 'Locked after five wrong tries. Ask the clinic for a new code.', too_many: 'Too many attempts. Try again in a few minutes.' };
 const NOTE = { cancelled: 'Cancelled. The clinic sees it straight away.', too_late: 'This appointment is too close to cancel here. Call the clinic.', not_cancellable: 'This appointment cannot be cancelled here.' };
 
 export default function Portal() {
-  const d = useData(); const { t, lang, pick, date, money } = useT();
+  const d = useData(); const pub = usePublicData(); const { t, lang, pick, date, money } = useT();
   const [sess, setSess] = useState(() => { try { return JSON.parse(sessionStorage.getItem('cdp-portal') || 'null'); } catch { return null; } });
-  const [phone, setPhone] = useState(''); const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [tab, setTab] = useState('appointments'); const [note, setNote] = useState('');
-  const clinic = d.settings.clinic;
-  const hours = Number(d.settings.portalCancelHours || 24);
-  const view = sess ? portalData(d, sess.patientId) : null;
+  const [srv, setSrv] = useState(null);
+  const [phone, setPhone] = useState(''); const [code, setCode] = useState(''); const [dob, setDob] = useState('');
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [tab, setTab] = useState('appointments'); const [note, setNote] = useState('');
+  const clinic = (SERVER ? pub.settings && pub.settings.clinic : d.settings && d.settings.clinic) || {};
+  const hours = Number((d.settings && d.settings.portalCancelHours) || 24);
+  const view = SERVER ? srv : (sess ? portalData(d, sess.patientId) : null);
+
+  // A patient who signed in a moment ago keeps the same record until the token runs out (30 minutes).
+  useEffect(() => {
+    if (!SERVER) return;
+    const tok = sessionStorage.getItem('cdp-portal-token');
+    if (!tok) return;
+    pubPortal({ token: tok }).then((o) => { if (o.view) setSrv(o.view); }).catch(() => {});
+  }, []);
 
   const signIn = async () => {
-    setErr('');
-    const p = patientByPhone(d.patients, phone);
-    if (!p) return setErr('no_patient');
-    if (!codeMatches(p, code)) return setErr('bad_code');
-    sessionStorage.setItem('cdp-portal', JSON.stringify({ patientId: p.id }));
-    setSess({ patientId: p.id });
-    await log('portal sign-in', 'portal', p.name);
+    setErr(''); setBusy(true);
+    try {
+      if (SERVER) {
+        const o = await pubPortal({ phone, code, dob });
+        if (o.error) setErr(o.locked ? 'locked' : (ERR[o.error] ? o.error : 'bad_code'));
+        else { sessionStorage.setItem('cdp-portal-token', o.token); setSrv(o.view); }
+        return;
+      }
+      const p = patientByPhone(d.patients, phone);
+      if (!p) return setErr('no_patient');
+      if (!codeMatches(p, code)) return setErr('bad_code');
+      sessionStorage.setItem('cdp-portal', JSON.stringify({ patientId: p.id }));
+      setSess({ patientId: p.id });
+      await log('portal sign-in', 'portal', p.name);
+    } catch (e) {
+      setErr(e.message === 'locked' ? 'locked' : e.message === 'too_many_attempts' ? 'too_many' : 'bad_code');
+    } finally { setBusy(false); }
   };
-  const out = () => { sessionStorage.removeItem('cdp-portal'); setSess(null); setPhone(''); setCode(''); };
+  const out = () => { sessionStorage.removeItem('cdp-portal'); sessionStorage.removeItem('cdp-portal-token'); setSess(null); setSrv(null); setPhone(''); setCode(''); setDob(''); };
 
   const cancel = async (a) => {
+    if (SERVER) {
+      try {
+        const o = await pubPortalCancel({ token: sessionStorage.getItem('cdp-portal-token'), apptId: a.id });
+        if (o.view) setSrv(o.view);
+        setNote('cancelled');
+      } catch (e) { setNote(e.message === 'too_late' ? 'too_late' : 'not_cancellable'); }
+      return;
+    }
     const why = cancelReason(a, Date.now(), hours);
     if (why) return setNote(why === 'too_late' ? 'too_late' : 'not_cancellable');
     await save('appointments', { ...a, status: 'cancelled', cancelledBy: 'patient', cancelledAt: Date.now() }, { pub: true });
@@ -47,15 +77,16 @@ export default function Portal() {
     </div>
   );
 
-  if (!sess) return shell(
+  if (!sess && !srv) return shell(
     <section className="card" style={{ maxWidth: 460, margin: '0 auto' }}>
       <div className="card-h"><h2><Icon name="users" size={17} /> {t('Patient portal')}</h2></div>
       <p className="muted">{t('Enter the phone number the clinic has for you, and the code they gave you.')}</p>
       <label className="vital"><span>{t('Phone')}</span><input value={phone} onChange={(e) => setPhone(e.target.value)} dir="ltr" placeholder="+20 10 0000 1007" /></label>
       <label className="vital" style={{ marginTop: 10 }}><span>{t('Code from the clinic')}</span><input value={code} onChange={(e) => setCode(e.target.value)} dir="ltr" inputMode="numeric" placeholder="123456" /></label>
+      <label className="vital" style={{ marginTop: 10 }}><span>{t('Date of birth')}</span><input type="date" value={dob} onChange={(e) => setDob(e.target.value)} dir="ltr" /></label>
       {err && <p className="err">{t(ERR[err] || err)}</p>}
-      <button className="btn primary block" style={{ marginTop: 12 }} disabled={!phone || !code} onClick={signIn}>{t('Open my records')}</button>
-      <p className="tiny muted">{t('The clinic gives you a six-digit code that expires after a few days. This is a simple code check, not a verified identity provider, so never share the code.')}</p>
+      <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !phone || !code || (!dob && SERVER)} onClick={signIn}>{busy ? t('Checking…') : t('Open my records')}</button>
+      <p className="tiny muted">{t('Two things are checked: the code the clinic gave you, and your date of birth. Five wrong tries lock the code and the clinic has to issue a new one. This is not national-ID verification, so never share the code.')}</p>
       <p className="tiny muted"><Link to="/book">{t('Book an appointment')}</Link></p>
     </section>
   );

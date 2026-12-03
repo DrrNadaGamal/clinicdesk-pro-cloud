@@ -735,4 +735,9 @@ Object.assign(AR, {
   'on the server': 'على السيرفر',
   'this device': 'على الجهاز ده',
   'Images are resized, then saved on the clinic server so every device can open them. Files over 4 MB stay on the device they were added from.': 'الصور بتتصغر وبعدين بتتحفظ على سيرفر العيادة عشان أي جهاز يفتحها. الملفات أكبر من ٤ ميجا بتفضل على الجهاز اللي اتضافت منه.',
+  'That code, or the date of birth, does not match. Ask the clinic for a new code.': 'الكود أو تاريخ الميلاد مش مطابق. اطلب كود جديد من العيادة.',
+  'Locked after five wrong tries. Ask the clinic for a new code.': 'اتقفل بعد خمس محاولات غلط. اطلب كود جديد من العيادة.',
+  'Checking…': 'بنتحقق…',
+  'Two things are checked: the code the clinic gave you, and your date of birth. Five wrong tries lock the code and the clinic has to issue a new one. This is not national-ID verification, so never share the code.': 'بنتحقق من حاجتين: الكود اللي العيادة أدته لك، وتاريخ ميلادك. خمس محاولات غلط بتقفل الكود والعيادة لازم تديك كود جديد. ده مش تحقق بالرقم القومي، فمتشاركش الكود مع حد.',
+  'The patient signs in with their phone, the code and their date of birth. Five wrong tries lock the code until you issue a new one. It is not national-ID verification, so treat the code like a key and revoke it when you are done.': 'المريض بيدخل برقم موبايله والكود وتاريخ ميلاده. خمس محاولات غلط بتقفل الكود لحد ما تديه كود جديد. ده مش تحقق بالرقم القومي، فتعامل مع الكود زي مفتاح وامسحه لما تخلص.',
 });

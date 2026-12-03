@@ -12,6 +12,7 @@ export function makeDb({ url, key }) {
   return {
     select: (table, params) => call('/' + table + '?' + q(params)),
     insert: (table, row) => call('/' + table, { method: 'POST', body: row, prefer: 'return=minimal' }),
+    upsert: (table, row) => call('/' + table, { method: 'POST', body: row, prefer: 'return=minimal,resolution=merge-duplicates' }),
     remove: (table, params) => call('/' + table + '?' + q(params), { method: 'DELETE', prefer: 'return=minimal' }),
     rpc: (fn, args) => call('/rpc/' + fn, { method: 'POST', body: args }),
   };

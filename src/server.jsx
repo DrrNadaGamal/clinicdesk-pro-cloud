@@ -21,6 +21,8 @@ async function call(path, body) {
 export const pubBook = (b) => call('/book', b);
 export const pubBooking = (b) => call('/booking', b);
 export const pubCheckin = (b) => call('/checkin', b);
+export const pubPortal = (b) => call('/portal', b);
+export const pubPortalCancel = (b) => call('/portal/cancel', b);
 
 // What the patient pages see. In server mode it is the public snapshot, refreshed every few seconds.
 export function usePublicData(ms = 2500) {

@@ -4,6 +4,8 @@ import { hashPassword, checkPassword, newToken, SESSION_DAYS } from './auth.js';
 import { MAX_FILE } from './storage.js';
 import { PERMS, can, canWriteStore } from './perms.js';
 import { checkInState } from '../src/util.js';
+import { portalData, phoneKey, codeMatches, cancelReason } from '../src/portal.js';
+import { createHmac } from 'node:crypto';
 
 const STORES = ['patients', 'doctors', 'appointments', 'visits', 'invoices', 'expenses', 'attachments', 'dental', 'procedures', 'vascular', 'vaccinations', 'growth', 'activity', 'outbox', 'waLeads', 'labOrders', 'stock', 'stockMoves', 'staff', 'leave', 'packages', 'treasury', 'settings'];
 const MAX_CHANGES = 400, MAX_PULL = 1000;
@@ -15,6 +17,8 @@ const digits = (s) => String(s || '').replace(/\D/g, '');
 const cairoToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
 const addDaysIso = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const shortName = (n) => { const w = String(n || '').split(' ').filter(Boolean); return w.length > 1 ? `${w[0]} ${w[1][0]}.` : (w[0] || ''); };
+const PORTAL_TOKEN_MS = 30 * 60 * 1000; // the patient's portal session
+const PORTAL_MAX_FAILS = 5, PORTAL_LOCK_MS = 15 * 60 * 1000;
 const DOC_PUBLIC = ['id', 'name', 'nameAr', 'specialty', 'specialtyAr', 'color', 'room', 'start', 'end', 'slot', 'days', 'off', 'bookingMode', 'maxPerDay', 'fee', 'photo', 'services', 'updatedAt'];
 
 export function createApp(db, { allowOrigin = '*', allowSignup = false, publicClinic = '', storage = null } = {}) {
@@ -64,6 +68,67 @@ export function createApp(db, { allowOrigin = '*', allowSignup = false, publicCl
   };
   const newSession = async (userId) => { const token = newToken(); await db.insert('cdp_sessions', { token, user_id: userId, created_at: Date.now(), expires_at: Date.now() + SESSION_MS }); return token; };
   const me = (u) => ({ user: { id: u.id, name: u.name, email: u.email, role: u.role, clinicId: u.clinic_id }, clinic: { id: u.clinic_id, name: u.clinic_name }, perms: PERMS[u.role] || [] });
+
+  // ---- patient portal ----
+  // The code the clinic issues plus the patient's date of birth, checked here and not in the browser.
+  // Five wrong tries lock the code for a while, and the clinic has to issue a new one.
+  const portalSecret = () => process.env.CDP_PORTAL_SECRET || process.env.SUPABASE_SERVICE_KEY || 'clinicdesk-portal';
+  const portalSign = (clinicId, patientId, exp) => createHmac('sha256', portalSecret()).update(clinicId + '|' + patientId + '|' + exp).digest('hex').slice(0, 32);
+  const portalToken = (clinicId, patientId) => { const exp = Date.now() + PORTAL_TOKEN_MS; return patientId + '.' + exp + '.' + portalSign(clinicId, patientId, exp); };
+  const portalCheck = (clinicId, token) => {
+    const [pid, exp, sig] = String(token || '').split('.');
+    if (!pid || !exp || !sig || !/^\d+$/.test(exp) || Number(exp) < Date.now()) return null;
+    return portalSign(clinicId, pid, exp) === sig ? pid : null;
+  };
+  const dobOf = (s) => String(s || '').trim().slice(0, 10);
+
+  async function findPatientByPhone(clinicId, phone) {
+    const k = phoneKey(phone);
+    if (!k) return null;
+    const exact = await db.select('cdp_records', { select: 'rec_id,data', clinic_id: 'eq.' + clinicId, store: 'eq.patients', deleted: 'eq.false', 'data->>phone': 'eq.' + String(phone).trim(), limit: '5' });
+    const hit = exact.map((r) => ({ ...r.data, id: r.rec_id })).find((p) => phoneKey(p.phone) === k);
+    if (hit) return hit;
+    // Phone numbers are written many ways, so fall back to comparing the last nine digits.
+    const rows = await db.select('cdp_records', { select: 'rec_id,data', clinic_id: 'eq.' + clinicId, store: 'eq.patients', deleted: 'eq.false', limit: '3000' });
+    return rows.map((r) => ({ ...r.data, id: r.rec_id })).find((p) => phoneKey(p.phone) === k) || null;
+  }
+
+  async function portalView(clinicId, patientId) {
+    const [settings, doctors, appts, visits, labs, invs] = await Promise.all([
+      db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.settings', rec_id: 'eq.main' }),
+      db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.doctors', deleted: 'eq.false' }),
+      db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.appointments', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
+      db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.visits', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
+      db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.labOrders', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
+      db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.invoices', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
+    ]);
+    const patient = (await db.select('cdp_records', { select: 'rec_id,data', clinic_id: 'eq.' + clinicId, store: 'eq.patients', rec_id: 'eq.' + patientId }))[0];
+    if (!patient || patient.data.deleted) return null;
+    const d = {
+      settings: settings[0] ? settings[0].data : {},
+      doctors: doctors.map((r) => r.data),
+      patients: [{ ...patient.data, id: patient.rec_id }],
+      appointments: appts.map((r) => r.data), visits: visits.map((r) => r.data),
+      labOrders: labs.map((r) => r.data), invoices: invs.map((r) => r.data),
+    };
+    const v = portalData(d, patientId);
+    if (!v) return null;
+    // Never hand the portal code back to the browser.
+    const { portalCode, portalCodeAt, portalCodeExp, ...safe } = v.patient;
+    return { ...v, patient: safe };
+  }
+
+  async function portalFails(clinicId, patientId) {
+    const r = (await db.select('cdp_portal', { select: 'fails,locked_until', clinic_id: 'eq.' + clinicId, patient_id: 'eq.' + patientId }))[0];
+    return { fails: r ? Number(r.fails) || 0 : 0, lockedUntil: r ? Number(r.locked_until) || 0 : 0 };
+  }
+  async function notePortalFail(clinicId, patientId, fails) {
+    const next = fails + 1;
+    const lockedUntil = next >= PORTAL_MAX_FAILS ? Date.now() + PORTAL_LOCK_MS : 0;
+    await db.upsert('cdp_portal', { clinic_id: clinicId, patient_id: patientId, fails: lockedUntil ? 0 : next, locked_until: lockedUntil, updated_at: Date.now() });
+    return { fails: next, lockedUntil };
+  }
+  const clearPortalFails = (clinicId, patientId) => db.upsert('cdp_portal', { clinic_id: clinicId, patient_id: patientId, fails: 0, locked_until: 0, updated_at: Date.now() });
 
   // ---- public (patient-facing) ----
   const clinicOf = (req, url, body) => clean((body && body.c) || url.searchParams.get('c') || publicClinic, 60);
@@ -237,6 +302,47 @@ export function createApp(db, { allowOrigin = '*', allowSignup = false, publicCl
       }
 
       // ----- public routes: no login, no private data -----
+      // The patient portal: phone + the code from the clinic + date of birth. Returns only that patient's records.
+      if (path === '/api/public/portal' && req.method === 'POST') {
+        const b = await readBody(req); const c = clinicOf(req, url, b); if (!c) return send(res, 400, { error: 'clinic_required' });
+        const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
+        if (throttled(ip)) return send(res, 429, { error: 'too_many_attempts' });
+        // A token from an earlier sign-in reopens the same record without asking again.
+        const again = portalCheck(c, b.token);
+        if (again) { const view = await portalView(c, again); if (view) return send(res, 200, { token: portalToken(c, again), view }); return send(res, 401, { error: 'unauthorized' }); }
+        const p = await findPatientByPhone(c, b.phone);
+        if (!p) { noteAttempt(ip); return send(res, 200, { error: 'no_patient' }); }
+        const lock = await portalFails(c, p.id);
+        if (lock.lockedUntil > Date.now()) return send(res, 429, { error: 'locked' });
+        const codeOk = codeMatches(p, b.code);
+        const dobOk = !p.birth || dobOf(b.dob) === dobOf(p.birth);
+        if (!codeOk || !dobOk) {
+          noteAttempt(ip);
+          const f = await notePortalFail(c, p.id, lock.fails);
+          return send(res, 200, { error: 'bad_code', locked: f.lockedUntil > Date.now() });
+        }
+        await clearPortalFails(c, p.id);
+        const view = await portalView(c, p.id);
+        if (!view) return send(res, 200, { error: 'no_patient' });
+        return send(res, 200, { token: portalToken(c, p.id), view });
+      }
+      // A patient cancelling their own appointment from the portal. The token proves which record they opened.
+      if (path === '/api/public/portal/cancel' && req.method === 'POST') {
+        const b = await readBody(req); const c = clinicOf(req, url, b); if (!c) return send(res, 400, { error: 'clinic_required' });
+        const pid = portalCheck(c, b.token);
+        if (!pid) return send(res, 401, { error: 'unauthorized' });
+        const apptId = clean(b.apptId, 80);
+        const row = (await db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + c, store: 'eq.appointments', rec_id: 'eq.' + apptId }))[0];
+        if (!row || !row.data || row.data.patientId !== pid || row.data.deleted) return send(res, 404, { error: 'not_found' });
+        const st = (await db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + c, store: 'eq.settings', rec_id: 'eq.main' }))[0];
+        const hours = Number((st && st.data && st.data.portalCancelHours) || 24);
+        const why = cancelReason(row.data, Date.now(), hours);
+        if (why) return send(res, 409, { error: why });
+        const now = Date.now();
+        const data = { ...row.data, status: 'cancelled', cancelledBy: 'patient', cancelledAt: now, updatedAt: now };
+        await db.rpc('cdp_push', { p_clinic: c, p_device: 'portal', p_changes: [{ store: 'appointments', id: apptId, data, updatedAt: now, deleted: false }] });
+        return send(res, 200, { ok: true, view: await portalView(c, pid) });
+      }
       if (path === '/api/public/snapshot' && req.method === 'GET') {
         const c = clinicOf(req, url); if (!c) return send(res, 400, { error: 'clinic_required' });
         const s = await snapshot(c); if (!s) return send(res, 404, { error: 'clinic_not_found' });

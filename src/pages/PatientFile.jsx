@@ -203,7 +203,7 @@ function PortalCard({ patient }) {
           <button className="btn primary" disabled={busy} onClick={issue}><Icon name="plus" size={14} /> {t('Create a portal code')}</button>
         </>
       )}
-      <p className="tiny muted">{t('Honest note: this is a short code check, not a verified identity. Anyone who knows the phone number and the code can open the record, so treat the code like a key and revoke it when you are done.')}</p>
+      <p className="tiny muted">{t('The patient signs in with their phone, the code and their date of birth. Five wrong tries lock the code until you issue a new one. It is not national-ID verification, so treat the code like a key and revoke it when you are done.')}</p>
     </section>
   );
 }
