@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { useData, save, log } from '../store.js';
 import { useT } from '../i18n.jsx';
 import { LangSwitch } from '../App.jsx';
-import { Icon, Badge, Empty, Avatar } from '../ui.jsx';
+import { Icon, Badge, Empty, Avatar, Modal } from '../ui.jsx';
+import { getBlob } from '../store.js';
 import { today, ageOf } from '../util.js';
 import { patientByPhone, codeMatches, portalData, canCancel, cancelReason } from '../portal.js';
 import { SERVER } from '../mode.js';
@@ -21,17 +22,42 @@ export default function Portal() {
   const [srv, setSrv] = useState(null);
   const [phone, setPhone] = useState(''); const [code, setCode] = useState(''); const [dob, setDob] = useState('');
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [tab, setTab] = useState('appointments'); const [note, setNote] = useState('');
+  const [file, setFile] = useState(null); const [fileUrl, setFileUrl] = useState(null); const [fileErr, setFileErr] = useState(''); const [offline, setOffline] = useState(null);
   const clinic = (SERVER ? pub.settings && pub.settings.clinic : d.settings && d.settings.clinic) || {};
   const hours = Number((d.settings && d.settings.portalCancelHours) || 24);
   const view = SERVER ? srv : (sess ? portalData(d, sess.patientId) : null);
 
+  // The record is also kept on the phone, so the patient can still read it with no connection.
+  const saveCache = (v) => { try { localStorage.setItem('cdp-portal-cache', JSON.stringify({ at: Date.now(), view: v })); } catch {} };
   // A patient who signed in a moment ago keeps the same record until the token runs out (30 minutes).
   useEffect(() => {
     if (!SERVER) return;
     const tok = sessionStorage.getItem('cdp-portal-token');
     if (!tok) return;
-    pubPortal({ token: tok }).then((o) => { if (o.view) setSrv(o.view); }).catch(() => {});
+    pubPortal({ token: tok })
+      .then((o) => { if (o.view) { setSrv(o.view); saveCache(o.view); } })
+      .catch(() => {
+        try { const c = JSON.parse(localStorage.getItem('cdp-portal-cache') || 'null'); if (c && c.view) { setSrv(c.view); setOffline(c.at); } } catch {}
+      });
   }, []);
+
+  // Opening one of the patient's own files: from the clinic server, or from this phone in the offline demo.
+  const openFile = async (f) => {
+    setFile(f); setFileUrl(null); setFileErr('');
+    try {
+      let blob = null;
+      if (SERVER) {
+        const r = await fetch('/api/public/portal/file?id=' + encodeURIComponent(f.id), { headers: { 'x-portal-token': sessionStorage.getItem('cdp-portal-token') || '' } });
+        if (!r.ok) { setFileErr(r.status === 404 ? 'no_bytes' : 'failed'); return; }
+        blob = await r.blob();
+      } else {
+        blob = await getBlob(f.id);
+        if (!blob) { setFileErr('no_bytes'); return; }
+      }
+      setFileUrl(URL.createObjectURL(blob));
+    } catch { setFileErr('failed'); }
+  };
+  const closeFile = () => { if (fileUrl) URL.revokeObjectURL(fileUrl); setFile(null); setFileUrl(null); setFileErr(''); };
 
   const signIn = async () => {
     setErr(''); setBusy(true);
@@ -39,7 +65,7 @@ export default function Portal() {
       if (SERVER) {
         const o = await pubPortal({ phone, code, dob });
         if (o.error) setErr(o.locked ? 'locked' : (ERR[o.error] ? o.error : 'bad_code'));
-        else { sessionStorage.setItem('cdp-portal-token', o.token); setSrv(o.view); }
+        else { sessionStorage.setItem('cdp-portal-token', o.token); setSrv(o.view); saveCache(o.view); setOffline(null); }
         return;
       }
       const p = patientByPhone(d.patients, phone);
@@ -58,7 +84,7 @@ export default function Portal() {
     if (SERVER) {
       try {
         const o = await pubPortalCancel({ token: sessionStorage.getItem('cdp-portal-token'), apptId: a.id });
-        if (o.view) setSrv(o.view);
+        if (o.view) { setSrv(o.view); saveCache(o.view); }
         setNote('cancelled');
       } catch (e) { setNote(e.message === 'too_late' ? 'too_late' : 'not_cancellable'); }
       return;
@@ -88,6 +114,7 @@ export default function Portal() {
       <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !phone || !code || (!dob && SERVER)} onClick={signIn}>{busy ? t('Checking…') : t('Open my records')}</button>
       <p className="tiny muted">{t('Two things are checked: the code the clinic gave you, and your date of birth. Five wrong tries lock the code and the clinic has to issue a new one. This is not national-ID verification, so never share the code.')}</p>
       <p className="tiny muted"><Link to="/book">{t('Book an appointment')}</Link></p>
+      <p className="tiny muted">{t('Add this page to your phone\'s home screen to open it like an app.')}</p>
     </section>
   );
 
@@ -105,10 +132,11 @@ export default function Portal() {
       </div>
       {view.allergies && <p className="warnbox" style={{ marginTop: 10 }}>{t('Allergy')}: {view.allergies}</p>}
       <div className="chips" style={{ marginTop: 10 }}>
-        {[['appointments', t('Appointments')], ['prescriptions', t('Prescriptions')], ['results', t('Lab results')], ['bills', t('Bills')]].map(([k, label]) => (
+        {[['appointments', t('Appointments')], ['prescriptions', t('Prescriptions')], ['results', t('Lab results')], ['files', t('X-rays and reports')], ['bills', t('Bills')]].map(([k, label]) => (
           <button key={k} className={`chip ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setNote(''); }}>{label}</button>))}
       </div>
       {note && <p className="ok-s">{t(NOTE[note] || note)}</p>}
+      {offline && <p className="warnbox">{t('No connection. This is the copy saved on this phone from {d}.', { d: date(new Date(offline).toISOString().slice(0, 10)) })}</p>}
     </section>
 
     {tab === 'appointments' && <section className="card">
@@ -145,6 +173,18 @@ export default function Portal() {
       <p className="tiny muted">{t('Reference ranges differ by lab and by age. Ask your doctor what a result means for you.')}</p>
     </section>}
 
+    {tab === 'files' && <section className="card">
+      <div className="card-h"><h2>{t('X-rays and reports')}</h2><span className="tag">{view.files.length}</span></div>
+      {view.files.length === 0 ? <Empty>{t('No files yet.')}</Empty> : (
+        <div className="thumbs">{view.files.map((f) => (
+          <figure key={f.id} className="thumb" onClick={() => openFile(f)}>
+            {f.thumb ? <img src={f.thumb} alt={f.title} /> : <div className="pdf">PDF</div>}
+            <figcaption><b>{f.title}</b><small>{t({ xray: 'X-ray', photo: 'Photo', report: 'Lab / report' }[f.kind] || f.kind)} · {date(f.date)}</small></figcaption>
+          </figure>))}</div>
+      )}
+      <p className="tiny muted">{t('These are the X-rays, photos and reports the clinic attached to your record. Tap one to open it.')}</p>
+    </section>}
+
     {tab === 'bills' && <section className="card">
       <div className="card-h"><h2>{t('Bills')}</h2><span className="tag">{t('To pay')}: {money(view.balance)}</span></div>
       {view.invoices.length === 0 ? <Empty>{t('No invoices yet.')}</Empty> : <table className="tbl"><tbody>{view.invoices.slice(0, 15).map((i) => (
@@ -152,6 +192,14 @@ export default function Portal() {
       <p className="tiny muted">{t('Payments are recorded at the clinic. Nothing is paid inside this page.')}</p>
     </section>}
 
-    <p className="tiny muted" style={{ textAlign: 'start' }}>{t('This portal shows the records this clinic keeps for you. It checks a short code, nothing more: it is not a national identity check and it does not encrypt anything by itself.')}</p>
+    {file && <Modal title={file.title} onClose={closeFile} wide>
+      {fileErr === 'no_bytes' ? <p className="muted">{t('This file is not stored on the clinic server yet. Ask the clinic for a copy.')}</p>
+        : fileErr ? <p className="err">{t('Could not open this file. Try again in a moment.')}</p>
+        : !fileUrl ? <p className="muted">{t('Opening…')}</p>
+        : file.mime === 'application/pdf' ? <a className="btn primary" href={fileUrl} target="_blank" rel="noreferrer">{t('Open PDF')}</a>
+        : <div className="viewer"><img src={fileUrl} alt={file.title} /></div>}
+    </Modal>}
+
+    <p className="tiny muted" style={{ textAlign: 'start' }}>{t('This portal shows the records this clinic keeps for you. It checks the code the clinic gave you and your date of birth. It is not a national identity check.')}</p>
   </>);
 }

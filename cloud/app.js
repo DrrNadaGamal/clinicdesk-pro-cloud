@@ -94,13 +94,14 @@ export function createApp(db, { allowOrigin = '*', allowSignup = false, publicCl
   }
 
   async function portalView(clinicId, patientId) {
-    const [settings, doctors, appts, visits, labs, invs] = await Promise.all([
+    const [settings, doctors, appts, visits, labs, invs, files] = await Promise.all([
       db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.settings', rec_id: 'eq.main' }),
       db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.doctors', deleted: 'eq.false' }),
       db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.appointments', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
       db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.visits', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
       db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.labOrders', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
       db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.invoices', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '500' }),
+      db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + clinicId, store: 'eq.attachments', deleted: 'eq.false', 'data->>patientId': 'eq.' + patientId, limit: '300' }),
     ]);
     const patient = (await db.select('cdp_records', { select: 'rec_id,data', clinic_id: 'eq.' + clinicId, store: 'eq.patients', rec_id: 'eq.' + patientId }))[0];
     if (!patient || patient.data.deleted) return null;
@@ -109,7 +110,7 @@ export function createApp(db, { allowOrigin = '*', allowSignup = false, publicCl
       doctors: doctors.map((r) => r.data),
       patients: [{ ...patient.data, id: patient.rec_id }],
       appointments: appts.map((r) => r.data), visits: visits.map((r) => r.data),
-      labOrders: labs.map((r) => r.data), invoices: invs.map((r) => r.data),
+      labOrders: labs.map((r) => r.data), invoices: invs.map((r) => r.data), attachments: files.map((r) => r.data),
     };
     const v = portalData(d, patientId);
     if (!v) return null;
@@ -325,6 +326,24 @@ export function createApp(db, { allowOrigin = '*', allowSignup = false, publicCl
         const view = await portalView(c, p.id);
         if (!view) return send(res, 200, { error: 'no_patient' });
         return send(res, 200, { token: portalToken(c, p.id), view });
+      }
+      // One of the patient's own files (X-ray, photo, report), opened from the portal with their token.
+      if (path === '/api/public/portal/file' && req.method === 'GET') {
+        if (!storage) return send(res, 501, { error: 'storage_off' });
+        const c = clinicOf(req, url); if (!c) return send(res, 400, { error: 'clinic_required' });
+        const pid = portalCheck(c, req.headers['x-portal-token']);
+        if (!pid) return send(res, 401, { error: 'unauthorized' });
+        const id = clean(url.searchParams.get('id'), 80).replace(/[^A-Za-z0-9_-]/g, '');
+        const rec = (await db.select('cdp_records', { select: 'data', clinic_id: 'eq.' + c, store: 'eq.attachments', rec_id: 'eq.' + id }))[0];
+        if (!rec || !rec.data || rec.data.patientId !== pid || rec.data.deleted) return send(res, 404, { error: 'not_found' });
+        const o = await storage.get(c + '/' + id);
+        if (!o) return send(res, 404, { error: 'no_bytes' });
+        res.statusCode = 200;
+        res.setHeader('content-type', o.mime);
+        res.setHeader('cache-control', 'no-store');
+        res.setHeader('access-control-allow-origin', allowOrigin);
+        res.end(o.bytes);
+        return;
       }
       // A patient cancelling their own appointment from the portal. The token proves which record they opened.
       if (path === '/api/public/portal/cancel' && req.method === 'POST') {

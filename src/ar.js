@@ -740,4 +740,12 @@ Object.assign(AR, {
   'Checking…': 'بنتحقق…',
   'Two things are checked: the code the clinic gave you, and your date of birth. Five wrong tries lock the code and the clinic has to issue a new one. This is not national-ID verification, so never share the code.': 'بنتحقق من حاجتين: الكود اللي العيادة أدته لك، وتاريخ ميلادك. خمس محاولات غلط بتقفل الكود والعيادة لازم تديك كود جديد. ده مش تحقق بالرقم القومي، فمتشاركش الكود مع حد.',
   'The patient signs in with their phone, the code and their date of birth. Five wrong tries lock the code until you issue a new one. It is not national-ID verification, so treat the code like a key and revoke it when you are done.': 'المريض بيدخل برقم موبايله والكود وتاريخ ميلاده. خمس محاولات غلط بتقفل الكود لحد ما تديه كود جديد. ده مش تحقق بالرقم القومي، فتعامل مع الكود زي مفتاح وامسحه لما تخلص.',
+  'X-rays and reports': 'الأشعة والتقارير',
+  'These are the X-rays, photos and reports the clinic attached to your record. Tap one to open it.': 'دي الأشعة والصور والتقارير اللي العيادة ضافتها لملفك. دوس على أي واحدة عشان تفتحها.',
+  'This file is not stored on the clinic server yet. Ask the clinic for a copy.': 'الملف ده لسه مش محفوظ على سيرفر العيادة. اطلب نسخة من العيادة.',
+  'Could not open this file. Try again in a moment.': 'مش قدرنا نفتح الملف. جرّب تاني بعد لحظة.',
+  'Opening…': 'بنفتح…',
+  'No connection. This is the copy saved on this phone from {d}.': 'مفيش إنترنت. دي النسخة المحفوظة على الموبايل من {d}.',
+  "Add this page to your phone's home screen to open it like an app.": 'ضيف الصفحة دي على الشاشة الرئيسية للموبايل عشان تفتحها زي تطبيق.',
+  'This portal shows the records this clinic keeps for you. It checks the code the clinic gave you and your date of birth. It is not a national identity check.': 'البوابة دي بتوريك الملفات اللي العيادة بتحفظها لك. بتتحقق من الكود اللي العيادة أدته لك ومن تاريخ ميلادك. ده مش تحقق بالرقم القومي.',
 });

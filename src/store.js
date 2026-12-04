@@ -293,6 +293,12 @@ export async function serverCreateClinic({ clinicName, name, email, password }, 
   const out = await api('', '/api/signup', { method: 'POST', body: { clinicName, name, email, password } });
   await takeServerCopy();
   await seedFn({ save, putBlob, bulk }); await reloadAll();
+  // The sample X-rays go to the server too, so a second device can open them.
+  for (const a of state.attachments || []) {
+    if (a.deleted || a.cloud) continue;
+    const b = await getBlob(a.id).catch(() => null);
+    if (b && b.size <= FILE_MAX && await uploadBlob(a.id, b).catch(() => false)) await save('attachments', { ...a, cloud: true });
+  }
   writeCloud({ url: '', token: out.token, clinic: out.clinic, user: out.user, lastRev: 0, lastSync: null });
   markAllDirty();
   for (let i = 0; i < 200 && pendingCount() > 0; i++) { await syncNow(); }

@@ -13,6 +13,7 @@ Live demo (synthetic data only): https://clinicdesk-cloud.vercel.app
 - **Queue numbers come from the server**, one per doctor per day, under a database lock, so two phones can never get the same number.
 - **Patient files on the server**: photos, X-rays and lab PDFs go to a private Supabase Storage bucket (`cdp-files`) through the API, so another device opens them too. Files up to 4 MB; bigger ones stay on the device that added them.
 - **Patient portal on the server**: a patient signs in on their own phone with their phone number, the code the clinic gave them and their date of birth. The check runs on the server, not in the browser, and returns only that patient's records with a 30-minute token. Five wrong tries lock the code for 15 minutes and the clinic has to issue a new one. It is not national-ID verification and the screen says so.
+- **The patient's own files in the portal**: X-rays, photos and reports the clinic attached to the record, opened from the phone with the portal token and nothing else. The record is also kept on the phone, so it still opens with no connection (with a clear banner saying it is the saved copy). The portal can be added to the home screen like an app.
 - **Screen lock**: the app locks itself after 15 minutes without input and asks for the password again (also a "Lock" button in the top bar). It is a habit for shared clinic computers, not a security guarantee.
 
 ## Run / deploy

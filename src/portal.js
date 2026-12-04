@@ -73,6 +73,9 @@ export function portalData(d, patientId, now = Date.now()) {
     .sort((a, b) => String(b.date).localeCompare(String(a.date)))
     .map((i) => { const t = invoiceTotals(i); return { id: i.id, date: i.date, total: t.total, paid: t.paid, due: t.due, items: (i.items || []).length }; });
   const balance = invoices.reduce((s, i) => s + (Number(i.due) || 0), 0);
+  const files = (d.attachments || []).filter((a) => a.patientId === patientId && !a.deleted)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+    .map((a) => ({ id: a.id, title: a.title, kind: a.kind, date: a.date, mime: a.mime, size: a.size, thumb: a.thumb || null, cloud: !!a.cloud }));
   const meds = [...new Set(visits.slice(0, 3).flatMap((v) => v.rx.map((r) => r.name)))];
-  return { patient, appointments, visits, labs, invoices, balance, meds, allergies: patient.allergies || '' };
+  return { patient, appointments, visits, labs, invoices, files, balance, meds, allergies: patient.allergies || '' };
 }
